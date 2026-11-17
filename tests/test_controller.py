@@ -17,6 +17,7 @@ class FakeRecorder:
         self._stop = threading.Event()
         self.kw = kw
         self.stopped_for_no_voice = False
+        self.has_voice = True
         FakeRecorder.instances.append(self)
 
     def request_stop(self):
@@ -74,6 +75,39 @@ def test_nothing_said_ends_by_itself_without_transcribing(controller, monkeypatc
     assert wait_for(lambda: controller.state == app_module.IDLE)
     assert controller.written == []
     assert FakeRecorder.instances[0].kw['no_voice_stop_s'] == 15
+
+
+def test_recording_without_voice_is_not_transcribed(controller, monkeypatch):
+    """Press, say nothing, press again: Whisper would make text up for the background noise, so nothing is sent."""
+    def noise_only(self):
+        self._stop.wait(timeout=5)
+        self.has_voice = False
+        return np.ones(self.sample_rate, dtype=np.int16)
+
+    monkeypatch.setattr(FakeRecorder, 'record', noise_only)
+    controller.transcriber.transcribe = lambda audio, sr: pytest.fail('nothing should be transcribed')
+    controller._on_press()
+    assert wait_for(lambda: controller.state == app_module.RECORDING)
+    controller._on_press()
+    assert wait_for(lambda: controller.played.count('stop') == 1)
+    assert wait_for(lambda: controller.state == app_module.IDLE)
+    assert controller.written == []
+
+
+def test_transcription_stuck_in_a_loop_is_not_typed(controller):
+    calls = []
+
+    def loop(audio, sr):
+        calls.append(1)
+        return 'Abre, ciérralo, muévelo, ponlo, dale al play, dale al play, dale al play, dale al play, dale al play.'
+
+    controller.transcriber.transcribe = loop
+    controller._on_press()
+    assert wait_for(lambda: controller.state == app_module.RECORDING)
+    controller._on_press()
+    assert wait_for(lambda: calls and controller.state == app_module.IDLE)
+    time.sleep(0.05)
+    assert controller.written == []
 
 
 def test_hold_mode_stops_on_release(controller, cfg):

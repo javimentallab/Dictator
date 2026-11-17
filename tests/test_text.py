@@ -4,7 +4,7 @@ import sys
 import numpy as np
 
 from dictator import clip_saver, dictionary
-from dictator.transcriber import Transcriber, post_process
+from dictator.transcriber import Transcriber, is_repetition_loop, post_process
 
 
 def test_dictionary_rules(tmp_path, cfg):
@@ -31,6 +31,19 @@ def test_post_process(cfg):
     assert post_process('Hola Mundo.', cfg) == 'hola mundo'
     assert post_process('Y entonces...', cfg) == 'y entonces...'
     assert post_process('   ', cfg) == ''
+
+
+def test_repetition_loops_are_detected():
+    # What Whisper returned for recordings without speech
+    assert is_repetition_loop('Abre, cierralo, muevelo, ponlo, dale al play, dale al play, dale al play, '
+                              'dale al play, dale al play.')
+    assert is_repetition_loop('Abreme, cierralo, apagado programado, cancela el PC, enciende el PC, enciende el PC, '
+                              'enciende el PC, enciende el PC, enciende el PC.')
+    # Real dictations: words said several times, or a phrase only twice or three times
+    for text in ('Ya, ya, ya, ya, ya, ya, ya, ya.', 'Eh, eh, eh, eh, eh.', 'No, no, no, no lo quites.',
+                 'Hola, hola, hola, funciona así.', 'En el, en el, en el plugin.', 'Sí.', '', None,
+                 'Dale al play y luego dale al play otra vez.'):
+        assert not is_repetition_loop(text), text
 
 
 def test_api_key_placeholder_for_own_servers(cfg, monkeypatch):

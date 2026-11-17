@@ -151,6 +151,36 @@ def test_words_then_silence_keep_the_words_and_cut_the_silence(monkeypatch):
     assert (audio[:20 * frame] == 5000).all()
 
 
+def record_values(values, rate=SR):
+    """Record a scripted stream until the hotkey stops it, after all the values have played."""
+    recorder = Recorder(rate, lead_in_ms=0, trailing_ms=0, stream_factory=scripted(values))
+    stop_after(recorder, 0.01 * len(values) + 0.2)
+    recorder.record()
+    return recorder
+
+
+def test_background_noise_is_not_voice():
+    """Real webrtcvad: silence and a faint hum are not speech, so nothing would be transcribed."""
+    assert not record_values([0] * 30).has_voice
+    assert not record_values([40, -40] * 15).has_voice
+
+
+def test_a_short_word_is_voice(monkeypatch):
+    import webrtcvad
+    from dictator import recorder as recorder_module
+    monkeypatch.setattr(webrtcvad, 'Vad', LoudMeansVoice)
+    word = [0] * 5 + [5000] * recorder_module.SPEECH_MIN_FRAMES + [0] * 5      # 120 ms, need not be in a row
+    assert record_values(word).has_voice
+    assert not record_values([0] * 5 + [5000] * (recorder_module.SPEECH_MIN_FRAMES - 1) + [0] * 5).has_voice
+    quiet = [0] * 5 + [recorder_module.SPEECH_MIN_RMS - 1] * 10 + [0] * 5       # "speech" below the level
+    assert not record_values(quiet).has_voice
+
+
+def test_voice_is_assumed_when_it_cannot_be_checked():
+    """webrtcvad does not take 44.1 kHz: the check is skipped and the recording is transcribed as before."""
+    assert record_values([0] * 10, rate=44100).has_voice
+
+
 def test_off_by_default_and_the_hotkey_still_stops():
     recorder, _ = make(lead_in_ms=0, trailing_ms=0)
     stop_after(recorder, 0.3)

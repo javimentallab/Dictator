@@ -2,6 +2,7 @@
 (OpenAI itself, or a self-hosted server such as faster-whisper-server/speaches)."""
 import io
 import os
+import re
 import sys
 import threading
 import time
@@ -141,6 +142,23 @@ def list_models(base_url, api_key=''):
         raise TranscriptionError(f'HTTP {response.status_code}: {response.text[:200]}')
     data = response.json().get('data', [])
     return sorted({m.get('id') for m in data if isinstance(m, dict) and m.get('id')})
+
+
+LOOP_TIMES = 4           # a phrase said this many times in a row is a loop
+LOOP_MAX_WORDS = 4
+
+
+def is_repetition_loop(text):
+    """True when Whisper got stuck repeating itself ("dale al play, dale al play, dale al play, dale al play"),
+    which it does on audio with no speech, often after echoing its prompt. Only phrases of two or more different
+    words count: people do say "no, no, no, no" or "ya, ya, ya, ya"."""
+    words = re.findall(r'\w+', (text or '').lower())
+    for n in range(2, LOOP_MAX_WORDS + 1):
+        for i in range(len(words) - n * LOOP_TIMES + 1):
+            phrase = words[i:i + n]
+            if len(set(phrase)) > 1 and all(words[i + k * n:i + (k + 1) * n] == phrase for k in range(1, LOOP_TIMES)):
+                return True
+    return False
 
 
 def post_process(text, cfg):

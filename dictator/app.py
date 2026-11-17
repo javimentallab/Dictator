@@ -15,7 +15,7 @@ from . import (audio_devices, clip_saver, config, cues, dictionary, ducking, i18
                single_instance)
 from .hotkey import HotkeyListener
 from .recorder import Recorder
-from .transcriber import Transcriber, post_process
+from .transcriber import Transcriber, is_repetition_loop, post_process
 from .update_flow import UpdateFlow
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets')
@@ -154,9 +154,15 @@ class Controller(QObject):
         if seconds * 1000 < rec_cfg('min_duration_ms'):
             config.log(f'Recording too short ({seconds:.2f} s), discarded.')
             return
+        if not recorder.has_voice:                     # Whisper would make text up for it
+            config.log(f'No voice in the recording ({seconds:.1f} s): nothing transcribed.')
+            return
         self._set_state(TRANSCRIBING)
         started = time.time()
         raw = self.transcriber.transcribe(audio, recorder.sample_rate)
+        if is_repetition_loop(raw):
+            config.log(f'Transcription discarded, it only repeats itself (made up from noise): {raw.strip()!r}')
+            return
         text = dictionary.apply(post_process(raw, self.cfg))
         config.log(f'Transcribed {seconds:.1f} s in {time.time() - started:.2f} s: {text!r}')
         if text.strip():

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Nothing is typed when nothing was said.** Pressing the hotkey, saying nothing and pressing it again sent the background noise to Whisper, which made text up for it: its own prompt ("abre, ciérralo, muévelo, ponlo, dale al play…"), the same phrase over and over, or "thanks for watching". Now a recording with no speech in it is not transcribed (webrtcvad judges each 30 ms frame on its own, and at least 120 ms must sound like speech at about −50 dBFS or louder; a short "yes" or "no" gives twice that), and a transcription that repeats a phrase of two or more different words four times in a row is thrown away. Both cases are written to the log.
+
 ## 1.2.0 — 2026-11-07
 
 ### Added

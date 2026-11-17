@@ -13,6 +13,12 @@
   returned. "Voice" here is stricter than webrtcvad alone (it marks clicks
   and background noise as speech): VOICE_RUN_FRAMES voiced frames in a row,
   each at least VOICE_MIN_RMS loud.
+* has_voice (any mode): whether anything was said at all. A recording with
+  only background noise is not sent to transcribe, because Whisper makes
+  text up for it (often its own prompt, or "thanks for watching"). This
+  check is lenient on purpose, so a short "yes" still counts: at least
+  SPEECH_MIN_FRAMES frames in total (not in a row) that a less strict
+  webrtcvad marks as speech and that are at least SPEECH_MIN_RMS loud.
 * Every wait has a timeout: if the device stops delivering audio, a stop
   request still ends the recording (no hang).
 """
@@ -30,6 +36,9 @@ VOICE_VAD_LEVEL = 3      # for no_voice_stop_s: the strictest webrtcvad level
 VOICE_MIN_RMS = 300      # int16 RMS, about -40 dBFS: below this a frame is never voice
 VOICE_RUN_FRAMES = 8     # 240 ms of voice in a row: clicks and knocks are shorter
 NO_VOICE_KEEP_MS = 600   # audio kept after the last words when the recording stops for no voice
+SPEECH_VAD_LEVEL = 2     # for has_voice: lenient, so short words are never lost
+SPEECH_MIN_RMS = 100     # int16 RMS, about -50 dBFS
+SPEECH_MIN_FRAMES = 4    # 120 ms in total; a one-syllable word gives 6 or more, background noise 0 or 1
 
 
 class Recorder:
@@ -47,6 +56,13 @@ class Recorder:
         self.stopped_by_user = False
         self.stopped_for_no_voice = False
         self.heard_voice = False
+        self.speech_frames = 0
+        self.speech_checked = False   # False when webrtcvad cannot run at this sample rate
+
+    @property
+    def has_voice(self):
+        """False only when the recording was checked and nobody spoke in it."""
+        return not self.speech_checked or self.speech_frames >= SPEECH_MIN_FRAMES
 
     def request_stop(self):
         self.stopped_by_user = True
@@ -79,13 +95,15 @@ class Recorder:
             else:
                 config.log(f'Voice activity mode needs a sample rate of {VAD_RATES}; it will only stop with the hotkey.')
 
-        voice_vad = None
-        if self.no_voice_stop_s > 0:
-            if self.sample_rate in VAD_RATES:
-                import webrtcvad
+        voice_vad = speech_vad = None
+        if self.sample_rate in VAD_RATES:
+            import webrtcvad
+            speech_vad = webrtcvad.Vad
+            self.speech_checked = True
+            if self.no_voice_stop_s > 0:
                 voice_vad = webrtcvad.Vad(VOICE_VAD_LEVEL)
-            else:
-                config.log(f'Stopping when nobody speaks needs a sample rate of {VAD_RATES}; it is off.')
+        elif self.no_voice_stop_s > 0:
+            config.log(f'Stopping when nobody speaks needs a sample rate of {VAD_RATES}; it is off.')
 
         skip = int(self.sample_rate * self.lead_in_ms / 1000)
         chunks = []
@@ -128,13 +146,20 @@ class Recorder:
                     if not len(block):
                         continue
                     chunks.append(block)
-                    if voice_vad is not None:
+                    if speech_vad is not None:
                         voice_pending = np.concatenate([voice_pending, block])
                         while len(voice_pending) >= frame_size:
                             frame, voice_pending = voice_pending[:frame_size], voice_pending[frame_size:]
                             kept += frame_size
-                            loud = np.sqrt(np.mean(frame.astype(np.float64) ** 2)) >= VOICE_MIN_RMS
-                            if loud and voice_vad.is_speech(frame.tobytes(), self.sample_rate):
+                            rms = np.sqrt(np.mean(frame.astype(np.float64) ** 2))
+                            # A fresh webrtcvad for each frame: one that adapts to the recording learns its
+                            # noise and, when there is nothing else, ends up taking the loudest noise for speech.
+                            if rms >= SPEECH_MIN_RMS and speech_vad(SPEECH_VAD_LEVEL).is_speech(frame.tobytes(),
+                                                                                              self.sample_rate):
+                                self.speech_frames += 1
+                            if voice_vad is None:
+                                continue
+                            if rms >= VOICE_MIN_RMS and voice_vad.is_speech(frame.tobytes(), self.sample_rate):
                                 voice_run += 1
                             else:
                                 voice_run = 0
