@@ -95,7 +95,7 @@ by hand (with the new version's tag):
 
 ```powershell
 git fetch --tags
-git merge --ff-only v1.2.0
+git merge --ff-only v1.2.1
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
 

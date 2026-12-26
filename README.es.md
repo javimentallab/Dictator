@@ -96,7 +96,7 @@ lo mismo es (con la etiqueta de la versión nueva):
 
 ```powershell
 git fetch --tags
-git merge --ff-only v1.2.0
+git merge --ff-only v1.2.1
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
 
